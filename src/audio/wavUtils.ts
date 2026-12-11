@@ -232,6 +232,7 @@ async function extractAudioFromVideoElement(file: File, ctx: AudioContext): Prom
   video.crossOrigin = 'anonymous';
   video.muted = false;
   video.playsInline = true;
+  video.volume = 0.01;
 
   try {
     await new Promise<void>((resolve, reject) => {
@@ -243,34 +244,77 @@ async function extractAudioFromVideoElement(file: File, ctx: AudioContext): Prom
       (video as HTMLVideoElement & { captureStream?: () => MediaStream }).captureStream?.() ??
       (video as HTMLVideoElement & { mozCaptureStream?: () => MediaStream }).mozCaptureStream?.();
 
-    if (!captureStream || captureStream.getAudioTracks().length === 0) {
-      throw new Error('No audio track found in video file');
+    if (captureStream && captureStream.getAudioTracks().length > 0 && typeof MediaRecorder !== 'undefined') {
+      const audioOnlyStream = new MediaStream(captureStream.getAudioTracks());
+      const recorder = new MediaRecorder(audioOnlyStream);
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = (e) => {
+        if (e.data.size > 0) chunks.push(e.data);
+      };
+
+      const done = new Promise<Blob>((resolve) => {
+        recorder.onstop = () => resolve(new Blob(chunks, { type: chunks[0]?.type || 'audio/webm' }));
+      });
+
+      recorder.start();
+      await video.play();
+
+      await new Promise<void>((resolve) => {
+        video.onended = () => resolve();
+        setTimeout(resolve, Math.min((video.duration || 10) * 1000 + 250, 45000));
+      });
+
+      recorder.stop();
+      const recordedBlob = await done;
+      const buf = await recordedBlob.arrayBuffer();
+      return await ctx.decodeAudioData(buf);
     }
 
-    const audioOnlyStream = new MediaStream(captureStream.getAudioTracks());
-    const recorder = new MediaRecorder(audioOnlyStream);
-    const chunks: Blob[] = [];
-    recorder.ondataavailable = (e) => {
-      if (e.data.size > 0) chunks.push(e.data);
+    // Fallback for WebViews without captureStream(): capture via MediaElementAudioSourceNode
+    const elSrc = ctx.createMediaElementSource(video);
+    const proc = ctx.createScriptProcessor(2048, 2, 2);
+    const silent = ctx.createGain();
+    silent.gain.value = 0;
+    const left: Float32Array[] = [];
+    const right: Float32Array[] = [];
+
+    proc.onaudioprocess = (ev) => {
+      left.push(new Float32Array(ev.inputBuffer.getChannelData(0)));
+      right.push(
+        new Float32Array(
+          ev.inputBuffer.numberOfChannels > 1
+            ? ev.inputBuffer.getChannelData(1)
+            : ev.inputBuffer.getChannelData(0),
+        ),
+      );
     };
 
-    const done = new Promise<Blob>((resolve) => {
-      recorder.onstop = () => resolve(new Blob(chunks, { type: chunks[0]?.type || 'audio/webm' }));
-    });
+    elSrc.connect(proc);
+    proc.connect(silent);
+    silent.connect(ctx.destination);
 
-    video.volume = 0.001; // Ensure audio pipeline runs without blasting speakers
-    recorder.start();
     await video.play();
-
     await new Promise<void>((resolve) => {
       video.onended = () => resolve();
-      setTimeout(resolve, Math.min((video.duration || 10) * 1000 + 250, 60000));
+      setTimeout(resolve, Math.min((video.duration || 10) * 1000 + 250, 45000));
     });
 
-    recorder.stop();
-    const recordedBlob = await done;
-    const buf = await recordedBlob.arrayBuffer();
-    return await ctx.decodeAudioData(buf);
+    elSrc.disconnect();
+    proc.disconnect();
+    silent.disconnect();
+
+    const total = left.reduce((acc, a) => acc + a.length, 0);
+    if (total === 0) throw new Error('No audio frames captured from video');
+    const out = ctx.createBuffer(2, total, ctx.sampleRate);
+    const outL = out.getChannelData(0);
+    const outR = out.getChannelData(1);
+    let offset = 0;
+    for (let i = 0; i < left.length; i++) {
+      outL.set(left[i], offset);
+      outR.set(right[i], offset);
+      offset += left[i].length;
+    }
+    return out;
   } finally {
     video.pause();
     URL.revokeObjectURL(url);

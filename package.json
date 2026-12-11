@@ -1,6 +1,6 @@
 {
   "name": "pocketpass",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "PocketPass - Cross-platform Live MIDI Octapad & Multi-Kit Sampler Workstation",
   "author": "suvarna raju <arjillisuvarnaraju@gmail.com>",
   "main": "electron/main.cjs",
@@ -42,7 +42,7 @@
         "nsis",
         "portable"
       ],
-      "icon": "build/icon.png"
+      "icon": "build/icon.ico"
     },
     "mac": {
       "target": [

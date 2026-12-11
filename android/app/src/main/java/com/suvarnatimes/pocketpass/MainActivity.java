@@ -1,8 +1,6 @@
 package com.suvarnatimes.pocketpass;
 
 import android.os.Bundle;
-import android.webkit.PermissionRequest;
-import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
 
@@ -14,16 +12,13 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(PocketMidiPlugin.class);
         super.onCreate(savedInstanceState);
 
+        // Keep Capacitor's BridgeWebChromeClient intact so <input type="file"> and permission requests work natively
         WebView webView = getBridge().getWebView();
         if (webView != null) {
             WebSettings settings = webView.getSettings();
             settings.setMediaPlaybackRequiresUserGesture(false);
-            webView.setWebChromeClient(new WebChromeClient() {
-                @Override
-                public void onPermissionRequest(final PermissionRequest request) {
-                    request.grant(request.getResources());
-                }
-            });
+            settings.setAllowFileAccess(true);
+            settings.setAllowContentAccess(true);
         }
     }
 }

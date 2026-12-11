@@ -14,6 +14,7 @@ function createWindow() {
     minHeight: 640,
     backgroundColor: '#090c12',
     title: 'PocketPass — Live MIDI Octapad Studio',
+    icon: path.join(__dirname, '../build/icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.cjs'),

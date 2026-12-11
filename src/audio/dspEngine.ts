@@ -1,3 +1,4 @@
+import { Capacitor } from '@capacitor/core';
 import { AppSettings, PadConfig, SampleAsset } from '../types/studio';
 import { semitonesToPlaybackRate, snapSemitonesToScale } from './scaleUtils';
 import {
@@ -10,6 +11,7 @@ import {
 interface PadChannelStrip {
   input: GainNode;
   drive: WaveShaperNode;
+  driveBypassed: boolean;
   eqFilters: BiquadFilterNode[];
   panner: StereoPannerNode;
   gain: GainNode;
@@ -26,25 +28,36 @@ interface ActiveVoice {
   isLoop: boolean;
 }
 
+/**
+ * Odd-length (257) symmetric wave-shaper curve so x=0 maps cleanly to exact 0.0 without DC offset.
+ */
 function makeDriveCurve(amount: number): Float32Array<ArrayBuffer> {
-  const n = 256;
+  const n = 257;
   const curve = new Float32Array(new ArrayBuffer(n * 4));
-  const k = amount * 35;
+  const k = amount * 30;
   for (let i = 0; i < n; i++) {
-    const x = (i * 2) / n - 1;
+    const x = (i * 2) / (n - 1) - 1;
     curve[i] = k <= 0.01 ? x : ((1 + k) * x) / (1 + k * Math.abs(x));
   }
   return curve;
 }
 
-function createStudioReverbImpulse(ctx: AudioContext, duration = 1.6, decay = 2.8): AudioBuffer {
+function createStudioReverbImpulse(ctx: AudioContext, duration = 0.95, decay = 3.2): AudioBuffer {
   const length = Math.floor(ctx.sampleRate * duration);
   const impulse = ctx.createBuffer(2, length, ctx.sampleRate);
   for (let ch = 0; ch < 2; ch++) {
     const data = impulse.getChannelData(ch);
+    let mean = 0;
     for (let i = 0; i < length; i++) {
       const env = Math.pow(1 - i / length, decay);
-      data[i] = (Math.random() * 2 - 1) * env;
+      const val = (Math.random() * 2 - 1) * env;
+      data[i] = val;
+      mean += val;
+    }
+    // Remove any DC bias from random noise
+    mean /= length || 1;
+    for (let i = 0; i < length; i++) {
+      data[i] -= mean;
     }
   }
   return impulse;
@@ -55,9 +68,9 @@ export class PocketDspEngine {
   private masterLimiter!: DynamicsCompressorNode;
   private masterGain!: GainNode;
   private masterAnalyser!: AnalyserNode;
-  private recordDest!: MediaStreamAudioDestinationNode;
 
   private reverbConvolver!: ConvolverNode;
+  private reverbHpf!: BiquadFilterNode;
   private reverbReturn!: GainNode;
   private delayNode!: DelayNode;
   private delayFeedback!: GainNode;
@@ -79,19 +92,37 @@ export class PocketDspEngine {
   private currentSettings: AppSettings | null = null;
   private onMetronomeBeat?: (beat: number) => void;
 
-  // Live audio recording via ScriptProcessor / AudioWorklet-compatible PCM capture
+  private idleSuspendTimer: number | null = null;
+  private fxActive = false;
+
+  // Live audio recording via ScriptProcessor PCM capture (connected only while recording)
   private isRecordingAudio = false;
   private recLeft: Float32Array[] = [];
   private recRight: Float32Array[] = [];
   private recProcessor: ScriptProcessorNode | null = null;
   private recSilentSink: GainNode | null = null;
 
+  private isMobilePlatform(): boolean {
+    if (Capacitor.isNativePlatform()) return true;
+    return typeof navigator !== 'undefined' && /Android|iPhone|iPad|iPod/i.test(navigator.userAgent);
+  }
+
   public async ensureContext(useOpenSL = true): Promise<AudioContext> {
+    if (this.idleSuspendTimer !== null) {
+      window.clearTimeout(this.idleSuspendTimer);
+      this.idleSuspendTimer = null;
+    }
     if (!this.ctx) {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      this.ctx = new AudioCtx({
-        latencyHint: useOpenSL ? 'interactive' : 'balanced',
-      });
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      // On Android WebView, 'balanced' avoids 128-frame buffer underrun buzz while keeping low latency
+      const hint: AudioContextLatencyCategory = this.isMobilePlatform()
+        ? 'balanced'
+        : useOpenSL
+          ? 'interactive'
+          : 'balanced';
+      this.ctx = new AudioCtx({ latencyHint: hint });
       this.setupMasterGraph(this.ctx);
     }
     if (this.ctx.state === 'suspended') {
@@ -106,36 +137,38 @@ export class PocketDspEngine {
 
   private setupMasterGraph(ctx: AudioContext): void {
     this.masterLimiter = ctx.createDynamicsCompressor();
-    this.masterLimiter.threshold.value = -3.5;
+    this.masterLimiter.threshold.value = -2.0;
     this.masterLimiter.knee.value = 6;
-    this.masterLimiter.ratio.value = 12;
-    this.masterLimiter.attack.value = 0.002;
-    this.masterLimiter.release.value = 0.08;
+    this.masterLimiter.ratio.value = 6;
+    this.masterLimiter.attack.value = 0.003;
+    this.masterLimiter.release.value = 0.09;
 
     this.masterGain = ctx.createGain();
     this.masterGain.gain.value = 0.9;
 
     this.masterAnalyser = ctx.createAnalyser();
-    this.masterAnalyser.fftSize = 256;
+    this.masterAnalyser.fftSize = 128;
     this.masterAnalyser.smoothingTimeConstant = 0.72;
 
-    this.recordDest = ctx.createMediaStreamDestination();
-
-    // Shared Reverb Bus
+    // Shared Reverb Bus (starts muted until a pad with reverbSend > 0 triggers)
     this.reverbConvolver = ctx.createConvolver();
-    this.reverbConvolver.buffer = createStudioReverbImpulse(ctx, 1.5, 2.6);
+    this.reverbConvolver.buffer = createStudioReverbImpulse(ctx, 0.95, 3.2);
+    this.reverbHpf = ctx.createBiquadFilter();
+    this.reverbHpf.type = 'highpass';
+    this.reverbHpf.frequency.value = 110;
     this.reverbReturn = ctx.createGain();
-    this.reverbReturn.gain.value = 0.65;
-    this.reverbConvolver.connect(this.reverbReturn);
+    this.reverbReturn.gain.value = 0;
+    this.reverbConvolver.connect(this.reverbHpf);
+    this.reverbHpf.connect(this.reverbReturn);
     this.reverbReturn.connect(this.masterLimiter);
 
-    // Shared Stereo Ping-Pong Style Delay Bus
-    this.delayNode = ctx.createDelay(2.0);
+    // Shared Delay Bus (starts muted until a pad with delaySend > 0 triggers)
+    this.delayNode = ctx.createDelay(1.5);
     this.delayNode.delayTime.value = 0.28;
     this.delayFeedback = ctx.createGain();
-    this.delayFeedback.gain.value = 0.34;
+    this.delayFeedback.gain.value = 0;
     this.delayReturn = ctx.createGain();
-    this.delayReturn.gain.value = 0.55;
+    this.delayReturn.gain.value = 0;
 
     this.delayNode.connect(this.delayFeedback);
     this.delayFeedback.connect(this.delayNode);
@@ -145,7 +178,54 @@ export class PocketDspEngine {
     this.masterLimiter.connect(this.masterGain);
     this.masterGain.connect(this.masterAnalyser);
     this.masterAnalyser.connect(ctx.destination);
-    this.masterGain.connect(this.recordDest);
+  }
+
+  private wakeFxBuses(needReverb: boolean, needDelay: boolean): void {
+    if (!this.ctx) return;
+    const now = this.ctx.currentTime;
+    if (needReverb) {
+      this.reverbReturn.gain.setTargetAtTime(0.65, now, 0.01);
+      this.fxActive = true;
+    }
+    if (needDelay) {
+      this.delayFeedback.gain.setTargetAtTime(0.34, now, 0.01);
+      this.delayReturn.gain.setTargetAtTime(0.55, now, 0.01);
+      this.fxActive = true;
+    }
+  }
+
+  private scheduleIdleCleanup(): void {
+    if (this.idleSuspendTimer !== null) {
+      window.clearTimeout(this.idleSuspendTimer);
+      this.idleSuspendTimer = null;
+    }
+    if (this.activeVoices.size > 0) return;
+
+    this.idleSuspendTimer = window.setTimeout(() => {
+      this.idleSuspendTimer = null;
+      if (!this.ctx || this.activeVoices.size > 0) return;
+
+      // Gently zero FX feedback & returns so zero denormal/buffer noise can circulate
+      if (this.fxActive) {
+        const now = this.ctx.currentTime;
+        this.reverbReturn.gain.setTargetAtTime(0, now, 0.03);
+        this.delayFeedback.gain.setTargetAtTime(0, now, 0.03);
+        this.delayReturn.gain.setTargetAtTime(0, now, 0.03);
+        this.fxActive = false;
+      }
+
+      const s = this.currentSettings;
+      const keepAlive =
+        Boolean(s?.metronomeEnabled) ||
+        Boolean(s?.pocketOperatorSyncOut) ||
+        Boolean(s?.stereoInput) ||
+        this.isRecordingAudio;
+
+      // Suspend AudioContext when truly idle on mobile/desktop to eliminate DAC hiss & idle CPU buzz
+      if (!keepAlive && this.ctx.state === 'running') {
+        void this.ctx.suspend().catch(() => {});
+      }
+    }, 3500);
   }
 
   public setMasterVolume(vol: number): void {
@@ -176,13 +256,31 @@ export class PocketDspEngine {
   }
 
   public async preloadSamples(assets: Record<string, SampleAsset>, sampleIds: string[]): Promise<void> {
-    await this.ensureContext(this.currentSettings?.useOpenSL ?? true);
+    // Decode offline without waking AudioContext output hardware until first user hit
+    const ctx =
+      this.ctx ??
+      new (window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext)({
+        latencyHint: this.isMobilePlatform() ? 'balanced' : 'interactive',
+      });
+    if (!this.ctx) {
+      this.ctx = ctx;
+      this.setupMasterGraph(ctx);
+      if (ctx.state === 'running') {
+        // Stay suspended until user triggers a pad or metronome
+        void ctx.suspend().catch(() => {});
+      }
+    }
+
     await Promise.all(
       sampleIds.map(async (id) => {
         const asset = assets[id];
         if (asset && !this.forwardBuffers.has(id)) {
           try {
-            await this.decodeAndCacheSample(asset);
+            const raw = base64ToArrayBuffer(asset.wavBase64);
+            const decoded = await ctx.decodeAudioData(raw.slice(0));
+            this.forwardBuffers.set(id, decoded);
+            this.reverseBuffers.set(id, createReversedAudioBuffer(ctx, decoded));
           } catch {
             // Skip invalid custom asset gracefully
           }
@@ -197,7 +295,7 @@ export class PocketDspEngine {
     if (!strip) {
       const input = ctx.createGain();
       const drive = ctx.createWaveShaper();
-      drive.oversample = '2x';
+      drive.oversample = 'none';
       const eqFilters = pad.eqBands.map((band) => {
         const filter = ctx.createBiquadFilter();
         filter.type = band.type;
@@ -214,8 +312,15 @@ export class PocketDspEngine {
       const analyser = ctx.createAnalyser();
       analyser.fftSize = 64;
 
-      input.connect(drive);
-      let chain: AudioNode = drive;
+      // Bypass WaveShaper completely when drive is 0 so there is zero quantization noise
+      let chain: AudioNode = input;
+      const useDrive = mixerEnabled && pad.drive > 0.01;
+      if (useDrive) {
+        drive.curve = makeDriveCurve(pad.drive);
+        chain.connect(drive);
+        chain = drive;
+      }
+
       for (const f of eqFilters) {
         chain.connect(f);
         chain = f;
@@ -231,7 +336,17 @@ export class PocketDspEngine {
       gain.connect(delaySend);
       delaySend.connect(this.delayNode);
 
-      strip = { input, drive, eqFilters, panner, gain, reverbSend, delaySend, analyser };
+      strip = {
+        input,
+        drive,
+        driveBypassed: !useDrive,
+        eqFilters,
+        panner,
+        gain,
+        reverbSend,
+        delaySend,
+        analyser,
+      };
       this.padStrips.set(pad.id, strip);
     }
 
@@ -261,7 +376,30 @@ export class PocketDspEngine {
     strip.panner.pan.setTargetAtTime(mixerEnabled ? Math.max(-1, Math.min(1, pad.pan)) : 0, now, 0.008);
     strip.reverbSend.gain.setTargetAtTime(mixerEnabled ? pad.reverbSend : 0, now, 0.01);
     strip.delaySend.gain.setTargetAtTime(mixerEnabled ? pad.delaySend : 0, now, 0.01);
-    strip.drive.curve = makeDriveCurve(mixerEnabled ? pad.drive : 0);
+
+    const shouldUseDrive = mixerEnabled && pad.drive > 0.01;
+    if (shouldUseDrive && strip.driveBypassed) {
+      try {
+        strip.input.disconnect(strip.eqFilters[0]);
+      } catch {
+        // ignore
+      }
+      strip.drive.curve = makeDriveCurve(pad.drive);
+      strip.input.connect(strip.drive);
+      strip.drive.connect(strip.eqFilters[0]);
+      strip.driveBypassed = false;
+    } else if (!shouldUseDrive && !strip.driveBypassed) {
+      try {
+        strip.input.disconnect(strip.drive);
+        strip.drive.disconnect(strip.eqFilters[0]);
+      } catch {
+        // ignore
+      }
+      strip.input.connect(strip.eqFilters[0]);
+      strip.driveBypassed = true;
+    } else if (shouldUseDrive) {
+      strip.drive.curve = makeDriveCurve(pad.drive);
+    }
 
     pad.eqBands.forEach((band, idx) => {
       const f = strip.eqFilters[idx];
@@ -301,8 +439,6 @@ export class PocketDspEngine {
         this.reverseBuffers.set(pad.sampleId, activeBuffer);
       }
 
-      // Handle loop behavior:
-      // 1) If exclusiveLoopMode is ON and another pad is looping, stop previous loop(s) when another pad is triggered
       if (settings.exclusiveLoopMode) {
         for (const [loopPadIdx, loopVoice] of this.activeLoops.entries()) {
           if (loopPadIdx !== pad.index) {
@@ -312,17 +448,16 @@ export class PocketDspEngine {
         }
       }
 
-      // 2) If this pad is currently looping and triggered again, toggle it off (or restart if one-shot)
       const existingLoop = this.activeLoops.get(pad.index);
       if (existingLoop) {
         this.stopVoice(existingLoop);
         this.activeLoops.delete(pad.index);
         if (pad.playbackMode === 'loop') {
+          this.scheduleIdleCleanup();
           return;
         }
       }
 
-      // Handle choke groups (e.g., closed hi-hat cuts open hi-hat)
       if (pad.chokeGroup > 0) {
         for (const v of Array.from(this.activeVoices)) {
           const otherPad = allPads[v.padIndex];
@@ -330,6 +465,10 @@ export class PocketDspEngine {
             this.stopVoice(v);
           }
         }
+      }
+
+      if (mixerEnabled) {
+        this.wakeFxBuses(pad.reverbSend > 0.005, pad.delaySend > 0.005);
       }
 
       const anySolo = allPads.some((p) => p.solo);
@@ -391,6 +530,9 @@ export class PocketDspEngine {
         } catch {
           // ignore
         }
+        if (this.activeVoices.size === 0) {
+          this.scheduleIdleCleanup();
+        }
       };
 
       if (isLoop) {
@@ -411,9 +553,6 @@ export class PocketDspEngine {
     });
   }
 
-  /**
-   * Used when Global "One Shot Enabled" is OFF (gate / hold mode) to release voices on Note Off / Pointer Up.
-   */
   public releasePadIfGated(padIndex: number, settings: AppSettings): void {
     if (settings.oneShotEnabled) return;
     for (const v of Array.from(this.activeVoices)) {
@@ -442,12 +581,15 @@ export class PocketDspEngine {
     try {
       voice.voiceGain.gain.cancelScheduledValues(now);
       voice.voiceGain.gain.setValueAtTime(voice.voiceGain.gain.value, now);
-      voice.voiceGain.gain.linearRampToValueAtTime(0.0001, now + 0.018);
-      voice.source.stop(now + 0.022);
+      voice.voiceGain.gain.linearRampToValueAtTime(0.0001, now + 0.015);
+      voice.source.stop(now + 0.018);
     } catch {
       // already stopped
     }
     this.activeVoices.delete(voice);
+    if (this.activeVoices.size === 0) {
+      this.scheduleIdleCleanup();
+    }
   }
 
   public stopAll(): void {
@@ -455,10 +597,11 @@ export class PocketDspEngine {
       this.stopVoice(v);
     }
     this.activeLoops.clear();
+    this.scheduleIdleCleanup();
   }
 
   public getMasterMeterLevel(): number {
-    if (!this.masterAnalyser) return 0;
+    if (!this.masterAnalyser || !this.ctx || this.ctx.state !== 'running') return 0;
     const data = new Uint8Array(this.masterAnalyser.frequencyBinCount);
     this.masterAnalyser.getByteTimeDomainData(data);
     let maxDev = 0;
@@ -470,6 +613,7 @@ export class PocketDspEngine {
   }
 
   public getPadMeterLevel(padId: string): number {
+    if (!this.ctx || this.ctx.state !== 'running') return 0;
     const strip = this.padStrips.get(padId);
     if (!strip) return 0;
     const data = new Uint8Array(strip.analyser.frequencyBinCount);
@@ -493,6 +637,9 @@ export class PocketDspEngine {
         window.clearInterval(this.metronomeTimer);
         this.metronomeTimer = null;
       }
+      if (this.activeVoices.size === 0) {
+        this.scheduleIdleCleanup();
+      }
       return;
     }
 
@@ -509,7 +656,7 @@ export class PocketDspEngine {
   private scheduleMetronomeTicks(): void {
     if (!this.ctx || !this.currentSettings) return;
     const s = this.currentSettings;
-    const eighthSec = 60 / Math.max(40, Math.min(240, s.bpm)) / 2; // 2 PPQN for Pocket Operator Sync
+    const eighthSec = 60 / Math.max(40, Math.min(240, s.bpm)) / 2;
 
     while (this.nextBeatTime < this.ctx.currentTime + 0.1) {
       const isQuarter = this.beatStep % 2 === 0;
@@ -545,7 +692,6 @@ export class PocketDspEngine {
 
   private playPoSyncPulseAt(time: number): void {
     if (!this.ctx) return;
-    // Pocket Operator 2 PPQN narrow trigger pulse routed cleanly to left/mono sync out
     const osc = this.ctx.createOscillator();
     const g = this.ctx.createGain();
     const pan = this.ctx.createStereoPanner();
@@ -553,7 +699,7 @@ export class PocketDspEngine {
     osc.frequency.setValueAtTime(1000, time);
     g.gain.setValueAtTime(0.55, time);
     g.gain.setValueAtTime(0.0001, time + 0.004);
-    pan.pan.value = -1; // Left channel sync pulse convention
+    pan.pan.value = -1;
     osc.connect(g);
     g.connect(pan);
     pan.connect(this.ctx.destination);
@@ -576,6 +722,7 @@ export class PocketDspEngine {
         this.micStream.getTracks().forEach((t) => t.stop());
         this.micStream = null;
       }
+      this.scheduleIdleCleanup();
       return false;
     }
 
@@ -659,6 +806,7 @@ export class PocketDspEngine {
 
     const sr = this.ctx?.sampleRate ?? 44100;
     const wavBuf = encodeWav([left, right], sr);
+    this.scheduleIdleCleanup();
     return {
       wavBlob: new Blob([wavBuf], { type: 'audio/wav' }),
       durationSec: totalLen / sr,

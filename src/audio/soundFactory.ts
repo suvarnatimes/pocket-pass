@@ -416,7 +416,7 @@ const PATCH_VARIATIONS: Array<{
   highGain: number;
   mode?: PlaybackMode;
 }> = [
-  { name: 'Patch 1 • Live Main', pitchOffset: 0, volumeScale: 1.0, reverbSend: 0.12, delaySend: 0, lowGain: 1.5, highGain: 1.0 },
+  { name: 'Patch 1 • Live Main', pitchOffset: 0, volumeScale: 1.0, reverbSend: 0.0, delaySend: 0, lowGain: 1.5, highGain: 1.0 },
   { name: 'Patch 2 • Tight Dry', pitchOffset: 1, volumeScale: 1.0, reverbSend: 0.0, delaySend: 0, lowGain: -1.5, highGain: 2.0 },
   { name: 'Patch 3 • Deep Sub', pitchOffset: -2, volumeScale: 1.05, reverbSend: 0.18, delaySend: 0, lowGain: 5.5, highGain: -1.0 },
   { name: 'Patch 4 • Bright Stage', pitchOffset: 2, volumeScale: 1.0, reverbSend: 0.16, delaySend: 0.05, lowGain: 0, highGain: 4.5 },

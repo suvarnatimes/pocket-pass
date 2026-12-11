@@ -1,5 +1,5 @@
 import React, { useRef } from 'react';
-import { SlidersHorizontal, VolumeX } from 'lucide-react';
+import { VolumeX } from 'lucide-react';
 import { PadConfig, PadMapId, PAD_MAPS } from '../types/studio';
 
 interface PadGridProps {
@@ -11,7 +11,6 @@ interface PadGridProps {
   onTriggerPad: (padIndex: number, velocity: number) => void;
   onReleasePad: (padIndex: number) => void;
   onSelectPad: (padIndex: number) => void;
-  onOpenPadEditor: (padIndex: number) => void;
   onStepKit: (delta: number) => void;
 }
 
@@ -26,7 +25,6 @@ export const PadGrid: React.FC<PadGridProps> = ({
   onTriggerPad,
   onReleasePad,
   onSelectPad,
-  onOpenPadEditor,
   onStepKit,
 }) => {
   const def = PAD_MAPS[padMap];
@@ -95,8 +93,6 @@ export const PadGrid: React.FC<PadGridProps> = ({
               }`}
               style={{ '--pad-color': pad.color } as React.CSSProperties}
               onPointerDown={(e) => {
-                // Ignore clicks on the tiny Edit button
-                if ((e.target as HTMLElement).closest('[data-pad-edit="true"]')) return;
                 e.preventDefault();
                 // Velocity based on vertical hit position on the pad (center/bottom = punchier, or high baseline 0.82..1.0)
                 const rect = e.currentTarget.getBoundingClientRect();
@@ -143,27 +139,6 @@ export const PadGrid: React.FC<PadGridProps> = ({
                           ? 'LOOPING'
                           : 'LOOP'}
                   </span>
-                  <button
-                    type="button"
-                    data-pad-edit="true"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      onSelectPad(idx);
-                      onOpenPadEditor(idx);
-                    }}
-                    title="Edit Pad Sound, EQ, & Import WAV/Video"
-                    style={{
-                      background: 'rgba(15, 23, 42, 0.8)',
-                      border: '1px solid var(--border-subtle)',
-                      borderRadius: 5,
-                      color: '#cbd5e1',
-                      padding: 3,
-                      cursor: 'pointer',
-                      display: 'inline-flex',
-                    }}
-                  >
-                    <SlidersHorizontal size={12} />
-                  </button>
                 </div>
               </div>
 

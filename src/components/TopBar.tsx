@@ -60,7 +60,17 @@ export const TopBar: React.FC<TopBarProps> = ({
   return (
     <header className="topbar">
       <div className="brand-group">
-        <div className="brand-badge">PP</div>
+        <img
+          src="./icon.png"
+          alt="PocketPass"
+          style={{
+            width: 36,
+            height: 36,
+            borderRadius: 9,
+            objectFit: 'cover',
+            boxShadow: '0 0 14px rgba(6, 182, 212, 0.35)',
+          }}
+        />
         <div style={{ display: 'flex', flexDirection: 'column' }}>
           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
             <span style={{ fontWeight: 800, fontSize: 14, letterSpacing: 0.3 }}>PocketPass</span>

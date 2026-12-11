@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Download,
   FileAudio,
   FileVideo,
+  FolderOpen,
   Play,
   Radio,
   RotateCcw,
@@ -60,6 +61,9 @@ export const SoundEditor: React.FC<SoundEditorProps> = ({
   onToggleMidiLearn,
 }) => {
   const [statusMsg, setStatusMsg] = useState<string>('');
+  const audioInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
+  const anyInputRef = useRef<HTMLInputElement>(null);
   const peaks = sampleAsset?.peaks ?? new Array(64).fill(0.15);
 
   // Compute smooth SVG path for 4-band EQ frequency curve (20Hz .. 18kHz log scale)
@@ -325,32 +329,67 @@ export const SoundEditor: React.FC<SoundEditorProps> = ({
             >
               <Sparkles size={13} /> Crop & Normalize WAV
             </button>
-            <label className="btn btn-primary" style={{ cursor: 'pointer' }}>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => audioInputRef.current?.click()}
+            >
               <FileAudio size={13} /> Import Audio (WAV/MP3)
-              <input
-                type="file"
-                accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aac"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) onImportFile(file, false);
-                  e.target.value = '';
-                }}
-              />
-            </label>
-            <label className="btn" style={{ cursor: 'pointer', borderColor: 'rgba(168,85,247,0.5)' }}>
+            </button>
+            <button
+              type="button"
+              className="btn"
+              style={{ borderColor: 'rgba(168,85,247,0.5)' }}
+              onClick={() => videoInputRef.current?.click()}
+            >
               <FileVideo size={13} color="#c084fc" /> Import Video as Sound
-              <input
-                type="file"
-                accept="video/*,.mp4,.webm,.mov,.mkv"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) onImportFile(file, true);
-                  e.target.value = '';
-                }}
-              />
-            </label>
+            </button>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => anyInputRef.current?.click()}
+              title="Browse all files from phone/PC storage"
+            >
+              <FolderOpen size={13} color="#fbbf24" /> Browse File
+            </button>
+            <input
+              ref={audioInputRef}
+              type="file"
+              accept="audio/*"
+              style={{ position: 'fixed', left: '-9999px', width: 1, height: 1, opacity: 0 }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onImportFile(file, false);
+                e.target.value = '';
+              }}
+            />
+            <input
+              ref={videoInputRef}
+              type="file"
+              accept="video/*"
+              style={{ position: 'fixed', left: '-9999px', width: 1, height: 1, opacity: 0 }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onImportFile(file, true);
+                e.target.value = '';
+              }}
+            />
+            <input
+              ref={anyInputRef}
+              type="file"
+              accept="*/*"
+              style={{ position: 'fixed', left: '-9999px', width: 1, height: 1, opacity: 0 }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  const isVid =
+                    file.type.startsWith('video/') ||
+                    /\.(mp4|webm|mov|mkv|3gp|avi)$/i.test(file.name);
+                  onImportFile(file, isVid);
+                }
+                e.target.value = '';
+              }}
+            />
           </div>
           {statusMsg && <span style={{ fontSize: 11, color: '#34d399' }}>{statusMsg}</span>}
 

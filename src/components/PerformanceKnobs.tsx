@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useRef } from 'react';
 import { FileAudio, FileVideo, RotateCcw, Sliders, VolumeX } from 'lucide-react';
 import { AppSettings, GlobalKnobTargets, PadConfig, PlaybackMode } from '../types/studio';
 import { RotaryKnob } from './RotaryKnob';
@@ -37,6 +37,8 @@ export const PerformanceKnobs: React.FC<PerformanceKnobsProps> = ({
   onImportAudioFile,
   onOpenFullEditor,
 }) => {
+  const audioInputRef = useRef<HTMLInputElement>(null);
+  const videoInputRef = useRef<HTMLInputElement>(null);
   const pitchStep = settings.pitchKnobMode === 'cents' ? 0.1 : 1;
   const panDisplay =
     Math.abs(pad.pan) < 0.04
@@ -193,34 +195,44 @@ export const PerformanceKnobs: React.FC<PerformanceKnobsProps> = ({
 
       {/* Quick Import WAV / Video */}
       <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 6 }}>
-        <label className="btn" style={{ cursor: 'pointer' }}>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => audioInputRef.current?.click()}
+        >
           <FileAudio size={13} color="#06b6d4" />
           <span>Load Audio</span>
-          <input
-            type="file"
-            accept="audio/*,.wav,.mp3,.ogg,.flac,.m4a,.aac"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) onImportAudioFile(file, false);
-              e.target.value = '';
-            }}
-          />
-        </label>
-        <label className="btn" style={{ cursor: 'pointer' }}>
+        </button>
+        <button
+          type="button"
+          className="btn"
+          onClick={() => videoInputRef.current?.click()}
+        >
           <FileVideo size={13} color="#a855f7" />
           <span>Import Video</span>
-          <input
-            type="file"
-            accept="video/*,.mp4,.webm,.mov,.mkv"
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (file) onImportAudioFile(file, true);
-              e.target.value = '';
-            }}
-          />
-        </label>
+        </button>
+        <input
+          ref={audioInputRef}
+          type="file"
+          accept="audio/*"
+          style={{ position: 'fixed', left: '-9999px', width: 1, height: 1, opacity: 0 }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onImportAudioFile(file, false);
+            e.target.value = '';
+          }}
+        />
+        <input
+          ref={videoInputRef}
+          type="file"
+          accept="video/*"
+          style={{ position: 'fixed', left: '-9999px', width: 1, height: 1, opacity: 0 }}
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            if (file) onImportAudioFile(file, true);
+            e.target.value = '';
+          }}
+        />
       </div>
     </aside>
   );

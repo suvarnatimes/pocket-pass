@@ -826,10 +826,6 @@ export function App() {
                 window.setTimeout(refreshLoopingIndicators, 20);
               }
             }}
-            onOpenPadEditor={(idx) => {
-              setSelectedPadIndex(idx);
-              setActiveTab('editor');
-            }}
             onStepKit={handleStepKit}
           />
 

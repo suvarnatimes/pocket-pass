@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { Download, FolderOpen, Plus, Save, Trash2, Upload, X } from 'lucide-react';
 import { KitConfig, PadConfig, ProjectData, RecordedTake } from '../types/studio';
 
@@ -35,6 +35,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
 }) => {
   const [saveAsName, setSaveAsName] = useState(`${currentProject.name} Copy`);
   const [newProjName, setNewProjName] = useState('New Stage Project');
+  const bundleInputRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
 
@@ -57,19 +58,24 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             <button type="button" className="btn" onClick={onExportBundle}>
               <Download size={14} /> Export Project Bundle (.json)
             </button>
-            <label className="btn" style={{ cursor: 'pointer' }}>
+            <button
+              type="button"
+              className="btn"
+              onClick={() => bundleInputRef.current?.click()}
+            >
               <Upload size={14} /> Import Bundle
-              <input
-                type="file"
-                accept=".json,.pocketpass"
-                style={{ display: 'none' }}
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (file) onImportBundle(file);
-                  e.target.value = '';
-                }}
-              />
-            </label>
+            </button>
+            <input
+              ref={bundleInputRef}
+              type="file"
+              accept="*/*"
+              style={{ position: 'fixed', left: '-9999px', width: 1, height: 1, opacity: 0 }}
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) onImportBundle(file);
+                e.target.value = '';
+              }}
+            />
           </div>
 
           <div style={{ display: 'flex', gap: 6 }}>
