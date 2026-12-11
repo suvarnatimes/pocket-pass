@@ -50,15 +50,18 @@ export const KitPatchStrip: React.FC<KitPatchStripProps> = ({
       onTouchStart={handleTouchStart}
       onTouchEnd={handleTouchEnd}
     >
-      {/* Row 1: Fast Kit Switcher + Map Switcher */}
-      <div className="kit-row">
-        <div style={{ display: 'flex', alignItems: 'center', gap: 4 }}>
+      {/* Row 1: Fast Kit Stepper + Pad Map Switcher */}
+      <div className="kit-row" style={{ justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
           <button
             type="button"
             className="btn"
-            onClick={() => onStepKit(-1)}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              onStepKit(-1);
+            }}
             title="Previous Kit (Left Arrow or Swipe Right)"
-            style={{ padding: '6px 9px' }}
+            style={{ padding: '6px 10px' }}
           >
             <ChevronLeft size={16} />
           </button>
@@ -68,46 +71,24 @@ export const KitPatchStrip: React.FC<KitPatchStripProps> = ({
               fontWeight: 800,
               color: '#94a3b8',
               letterSpacing: 0.6,
-              padding: '0 4px',
+              padding: '0 2px',
             }}
           >
-            KITS
+            KITS ({kits.length})
           </span>
           <button
             type="button"
             className="btn"
-            onClick={() => onStepKit(1)}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              onStepKit(1);
+            }}
             title="Next Kit (Right Arrow or Swipe Left)"
-            style={{ padding: '6px 9px' }}
+            style={{ padding: '6px 10px' }}
           >
             <ChevronRight size={16} />
           </button>
-        </div>
-
-        <div className="scroll-chips">
-          {kits.map((kit, idx) => {
-            const active = idx === activeKitIndex;
-            return (
-              <button
-                key={kit.id}
-                type="button"
-                className={`chip ${active ? 'active' : ''}`}
-                style={{ '--chip-accent': kit.accentColor } as React.CSSProperties}
-                onClick={() => onSelectKit(idx)}
-              >
-                <span
-                  style={{
-                    width: 8,
-                    height: 8,
-                    borderRadius: '50%',
-                    background: kit.accentColor,
-                  }}
-                />
-                <span>{kit.name}</span>
-              </button>
-            );
-          })}
-          <button type="button" className="btn" onClick={onCreateKit} style={{ flexShrink: 0 }}>
+          <button type="button" className="btn" onClick={onCreateKit} style={{ padding: '6px 9px' }}>
             <Plus size={13} /> New Kit
           </button>
         </div>
@@ -152,11 +133,61 @@ export const KitPatchStrip: React.FC<KitPatchStripProps> = ({
         </div>
       </div>
 
-      {/* Row 2: 8 Patches per Kit */}
+      {/* Row 2: Equal-Sized Instant-Tap Kit Boxes for Fast Live Switching */}
+      <div className="kit-boxes-grid">
+        {kits.map((kit, idx) => {
+          const active = idx === activeKitIndex;
+          return (
+            <button
+              key={kit.id}
+              type="button"
+              className={`kit-box ${active ? 'active' : ''}`}
+              style={{ '--chip-accent': kit.accentColor } as React.CSSProperties}
+              onPointerDown={(e) => {
+                e.preventDefault();
+                onSelectKit(idx);
+              }}
+              title={`Switch immediately to ${kit.name}`}
+            >
+              <div className="kit-box-led" />
+              <div
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'space-between',
+                  width: '100%',
+                  fontSize: 10,
+                  fontWeight: 800,
+                  color: active ? kit.accentColor : '#64748b',
+                }}
+              >
+                <span>KIT {idx + 1}</span>
+                <span>{active ? 'LIVE' : ''}</span>
+              </div>
+              <span
+                style={{
+                  fontSize: 12,
+                  fontWeight: 700,
+                  color: active ? '#ffffff' : '#cbd5e1',
+                  width: '100%',
+                  textAlign: 'left',
+                  overflow: 'hidden',
+                  textOverflow: 'ellipsis',
+                  whiteSpace: 'nowrap',
+                }}
+              >
+                {kit.name}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Row 3: 8 Quick Patches per Kit (Uniform Compact Boxes) */}
       <div className="kit-row" style={{ justifyContent: 'space-between' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 6, flex: 1, flexWrap: 'wrap' }}>
           <span style={{ fontSize: 11, fontWeight: 800, color: '#f59e0b', letterSpacing: 0.6 }}>
-            PATCHES ({activeKit?.patches.length ?? 8})
+            PATCHES
           </span>
           <div className="patch-bank">
             {activeKit?.patches.map((patch, idx) => (
@@ -164,14 +195,17 @@ export const KitPatchStrip: React.FC<KitPatchStripProps> = ({
                 key={patch.id}
                 type="button"
                 className={`patch-btn ${idx === activeKit.activePatchIndex ? 'active' : ''}`}
-                onClick={() => onSelectPatch(idx)}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  onSelectPatch(idx);
+                }}
                 title={patch.name}
               >
                 P{idx + 1}
               </button>
             ))}
           </div>
-          <span style={{ fontSize: 12, color: '#cbd5e1', fontWeight: 600 }}>
+          <span style={{ fontSize: 11, color: '#94a3b8', fontWeight: 600 }}>
             {activeKit?.patches[activeKit.activePatchIndex]?.name}
           </span>
         </div>
@@ -181,7 +215,7 @@ export const KitPatchStrip: React.FC<KitPatchStripProps> = ({
           className="btn"
           style={{ padding: '4px 9px', fontSize: 11 }}
           onClick={onDuplicatePatch}
-          title="Clone current patch settings into next slot or new patch"
+          title="Clone current patch settings into next slot"
         >
           <Copy size={12} /> Clone Patch
         </button>
