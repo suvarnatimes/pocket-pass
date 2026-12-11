@@ -1,0 +1,115 @@
+name: Build and Release PocketPass
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.0.0)'
+        required: false
+        default: 'v1.0.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    name: Build Android APK
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: android-actions/setup-android@v3
+      - name: Install dependencies and build web bundle
+        run: |
+          npm ci
+          npm run build
+          npx cap sync android
+      - name: Build Debug & Release-unsigned APKs
+        run: |
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleDebug
+      - name: Prepare APK artifact
+        run: |
+          mkdir -p artifacts
+          cp android/app/build/outputs/apk/debug/app-debug.apk artifacts/PocketPass-android.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-apk
+          path: artifacts/PocketPass-android.apk
+
+  build-linux:
+    name: Build Linux (AppImage / DEB / tar.gz)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies and build Linux packages
+        run: |
+          npm ci
+          npm run build
+          npx electron-builder --linux AppImage deb tar.gz --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-builds
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.tar.gz
+
+  build-windows:
+    name: Build Windows (Installer & Portable EXE)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - name: Install dependencies and build Windows EXE
+        run: |
+          npm ci
+          npm run build
+          npx electron-builder --win nsis portable --publish never
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-builds
+          path: |
+            release/*.exe
+
+  publish-release:
+    name: Publish GitHub Release
+    needs: [build-android, build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-artifacts
+          merge-multiple: true
+      - name: Create GitHub Release with Downloadable Assets
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+          name: PocketPass ${{ github.ref_type == 'tag' && github.ref_name || inputs.tag || 'v1.0.0' }}
+          body: |
+            ## PocketPass — Live MIDI Octapad & Multi-Kit Sampler Studio
+            Ready-to-run builds for **Android**, **Linux**, and **Windows**:
+            - **Android**: `PocketPass-android.apk`
+            - **Linux**: `.AppImage`, `.deb`, `.tar.gz`
+            - **Windows**: Setup Installer `.exe` & Portable `.exe`
+          files: dist-artifacts/*
+          draft: false
+          prerelease: false

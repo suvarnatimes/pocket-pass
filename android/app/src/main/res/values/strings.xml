@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">PocketPass</string>
+    <string name="title_activity_main">PocketPass</string>
+    <string name="package_name">com.suvarnatimes.pocketpass</string>
+    <string name="custom_url_scheme">com.suvarnatimes.pocketpass</string>
+</resources>
